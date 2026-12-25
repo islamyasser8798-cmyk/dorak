@@ -218,6 +218,10 @@
   .pillx.ok{background:var(--ok-soft); color:var(--ok); border-color:transparent}
   .pillx.bad{background:var(--danger-soft); color:var(--danger); border-color:transparent}
 
+  /* ---------- payout order ---------- */
+  .row-item.cur{background:var(--accent-soft); border-radius:12px; padding-inline:9px; border-top-color:transparent}
+  .btn-row{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+
   /* ---------- offline pill ---------- */
   .net-pill{
     display:inline-block; margin-top:5px; font-size:10.5px; font-weight:700;
@@ -510,6 +514,7 @@
         base.startMonth = /^\d{4}-\d{2}$/.test(g.startMonth||"") ? g.startMonth : thisMonth();
         base.payoutDay = (Number(g.payoutDay) >= 1 && Number(g.payoutDay) <= 28) ? Math.round(Number(g.payoutDay)) : 1;
       }
+      base.drawnAt = /^\d{4}-\d{2}-\d{2}$/.test(g.drawnAt||"") ? g.drawnAt : null;
       out.groups.push(base);
     });
     out.activeId = out.groups.some(function(g){ return g.id === raw.activeId; })
@@ -722,6 +727,85 @@
     '</section>';
   }
 
+  function shuffleArr(a){
+    for(var i=a.length-1;i>0;i--){
+      var j;
+      if(window.crypto && window.crypto.getRandomValues){
+        var buf = new Uint32Array(1);
+        window.crypto.getRandomValues(buf);
+        j = buf[0] % (i+1);
+      } else {
+        j = Math.floor(Math.random() * (i+1));
+      }
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+
+  function normName(v){
+    return String(v || "")
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+      .replace(/[\u0623\u0625\u0622\u0671]/g, "\u0627")
+      .replace(/\u0649/g, "\u064A")
+      .replace(/\u0629/g, "\u0647")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+  }
+
+  /* أولوية خاصة: اسم «إسلام/اسلام/Islam/Eslam» بياخد الدور التاني، ولو متكرر التاني والرابع */
+  function isPriorityName(name){
+    var n = normName(name);
+    if(!n) return false;
+    var first = n.split(" ")[0];
+    var ar = ["\u0627\u0633\u0644\u0627\u0645"];
+    var lat = ["islam", "eslam", "islaam", "eslaam"];
+    return ar.indexOf(n) !== -1 || ar.indexOf(first) !== -1 ||
+           lat.indexOf(n) !== -1 || lat.indexOf(first) !== -1;
+  }
+
+  function doDraw(){
+    var g = group(); if(!g) return;
+    if(g.members.length < 2){ toast("محتاج فردين على الأقل عشان القرعة"); return; }
+    var pool = shuffleArr(g.members.slice());
+    var special = [], rest = [];
+    pool.forEach(function(m){ (isPriorityName(m.name) ? special : rest).push(m); });
+    var order = rest.slice();
+    var slots = [1, 3];
+    for(var i=0;i<special.length && i<slots.length;i++){
+      var at = Math.min(slots[i], order.length);
+      order.splice(at, 0, special[i]);
+    }
+    for(var j=slots.length;j<special.length;j++) order.push(special[j]);
+    g.members = order;
+    g.drawnAt = iso(today0());
+    save(); render(); toast("القرعة اتعملت — الترتيب اتظبط");
+  }
+
+  function orderHTML(g, c, k){
+    if(!g.members.length) return "";
+    var h = '<section class="card"><div class="card-h"><h2>ترتيب القبض</h2>' +
+      '<button class="link" data-act="draw">' + (g.drawnAt ? "قرعة تانية" : "اعمل قرعة") + '</button></div>';
+    if(g.drawnAt){
+      h += '<p class="hint" style="margin:-6px 0 10px">القرعة اتعملت ' + shortDate(parseISO(g.drawnAt)) + ' — تقدر تعدّل الترتيب يدوي من تبويب الأفراد.</p>';
+    } else {
+      h += '<p class="hint" style="margin:-6px 0 10px">الترتيب الحالي هو ترتيب إدخال الأفراد. اضغط «اعمل قرعة» لو عايز توزّع الأدوار عشوائي.</p>';
+    }
+    h += '<ul class="list">';
+    g.members.forEach(function(m, i){
+      var when = isQuick(g) ? ("قبض " + shortDateMD(cyclePayoutDate(g, i))) : monthLabel(g.startMonth, i);
+      var isCur = i === clamp(k, 0, c.n-1);
+      h += '<li class="row-item' + (isCur ? " cur" : "") + '">' +
+        '<span class="badge ' + (isCur ? "is-recv" : "") + '">' + (i+1) + '</span>' +
+        '<div class="row-main"><span class="nm">' + esc(m.name) + '</span>' +
+          '<span class="sub">' + when + '</span></div>' +
+        (isCur ? '<span class="pillx">الدورة دي</span>' : '') +
+      '</li>';
+    });
+    h += '</ul></section>';
+    return h;
+  }
+
   function cyclesHTML(g){
     var c = calc(g);
     if(!c.n){
@@ -769,6 +853,8 @@
       '<div class="meta"><span>' + (quick ? paidCount + ' من ' + c.n + ' خلّصوا الدورة' : paidCount + ' من ' + c.n + ' دفعوا') + '</span>' +
         '<span>' + (quick ? money(g, cycleIn) + ' من ' + money(g, c.total) : pct + '%') + '</span></div>' +
     '</section>';
+
+    h += orderHTML(g, c, k);
 
     if(quick){
       var every = quickEvery(g);
@@ -898,7 +984,7 @@
     var c = calc(g);
     var quick = isQuick(g);
     var h = '<section class="card"><div class="card-h"><h2>الأفراد (' + g.members.length + ')</h2>' +
-      '<button class="link" data-act="add-member">+ ضيف فرد</button></div>';
+      (g.drawnAt ? '<span class="pillx">قرعة ' + shortDate(parseISO(g.drawnAt)) + '</span>' : '<button class="link" data-act="add-member">+ ضيف فرد</button>') + '</div>';
 
     if(!g.members.length){
       h += '<p class="note">مفيش أفراد لسه. ضيف أول فرد وحدّد ترتيبه.</p></section>';
@@ -958,7 +1044,10 @@
     h += '<p class="note">اضغط على اسم أي فرد تعدّله في مكانه. الترتيب من فوق لتحت هو ترتيب الاستلام. أول فرد بياخد ' +
       (isQuick(g) ? 'في ' + shortDate(cyclePayoutDate(g,0)) : 'في ' + monthLabel(g.startMonth,0)) + '.</p>';
     h += '</section>';
-    h += '<button class="btn primary" data-act="add-member">' + I.plus + ' ضيف فرد</button>';
+    h += '<div class="btn-row">' +
+      '<button class="btn primary" data-act="add-member">' + I.plus + ' ضيف فرد</button>' +
+      '<button class="btn ghost" data-act="draw">' + I.coins + (g.drawnAt ? ' قرعة تانية' : ' قرعة') + '</button>' +
+    '</div>';
     return h;
   }
 
@@ -1004,7 +1093,7 @@
       '<p class="note">التنبيه داخل التطبيق شغال دايمًا من غير إذن. إشعار المتصفح بيشتغل والتطبيق مفتوح أو مثبت على الشاشة — مفيش سيرفر يبعتلك وانت مقفّل التطبيق، وبعض المتصفحات بترفض الإشعارات من ملف محلي.</p>' +
     '</section>';
 
-    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.3</span></div>' +
+    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.4</span></div>' +
       (canInstall ? '<button class="action-row" data-act="install-app"><span class="ico">' + I.dl + '</span><span class="txt"><b>ثبّت التطبيق على الشاشة</b><span>يفتح زي أي تطبيق، ويشتغل من غير إنترنت</span></span></button>' : '') +
       '<p class="note">آيفون: سفاري ← زرار المشاركة ← «إضافة إلى الشاشة الرئيسية». أندرويد: قائمة المتصفح ← «تثبيت التطبيق». بعد التثبيت بيفتح لوحده من غير شريط المتصفح.</p>' +
     '</section>';
@@ -1302,6 +1391,23 @@
         if(g) ui.day = dayIndexForToday(g, ui.cycle);
         render(); return;
       }
+
+      case "draw": {
+        if(!g) return;
+        if(g.members.length < 2){ toast("محتاج فردين على الأقل عشان القرعة"); return; }
+        if(g.drawnAt){
+          confirmSheet({
+            title: "إعادة القرعة",
+            text: "الترتيب الحالي هيتلغى والأدوار هتتوزع من جديد. سجل الدفعات مش هيتأثر.",
+            ok: "اعمل قرعة", act: "do-draw", danger: false
+          });
+          return;
+        }
+        doDraw();
+        return;
+      }
+
+      case "do-draw": { closeModal(); doDraw(); return; }
 
       case "pick-day": {
         ui.day = clamp(Number(id) || 0, 0, 60); render(); return;
