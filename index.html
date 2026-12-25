@@ -84,6 +84,11 @@
   .chip.is-on{background:var(--accent); border-color:var(--accent); color:var(--on-accent)}
   .chip-add{color:var(--interactive); border-style:dashed; border-color:var(--interactive)}
 
+  .seg{display:grid; grid-template-columns:1fr 1fr; gap:6px; background:var(--card-2); border:1px solid var(--line); border-radius:14px; padding:4px; margin-bottom:14px}
+  .seg-btn{padding:11px 6px; border-radius:11px; font-size:14px; font-weight:700; color:var(--muted)}
+  .seg-btn.is-on{background:var(--accent); color:var(--on-accent); box-shadow:0 2px 8px rgba(11,42,91,.18)}
+  .chip-tag{font-size:10px; font-weight:700; opacity:.7; margin-inline-start:6px}
+
   /* ---------- cards ---------- */
   .card{background:var(--card); border:1px solid var(--line); border-radius:var(--r); box-shadow:var(--shadow); padding:16px; margin-bottom:12px}
   .card-h{display:flex; align-items:center; justify-content:space-between; margin-bottom:12px}
@@ -302,6 +307,41 @@
     var D = clamp(Math.round(Number(g.payoutDay) || 1), 1, 28);
     return new Date(o.y, o.m, D);
   }
+  function iso(d){ return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"); }
+  function parseISO(v){
+    var p = String(v||"").split("-");
+    if(p.length !== 3) return null;
+    var d = new Date(Number(p[0]), Number(p[1])-1, Number(p[2]));
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function isQuick(g){ return !!g && g.mode === "quick"; }
+  function quickEvery(g){ return Math.max(1, Math.round(Number(g.intervalDays) || 5)); }
+  function quickStart(g){ return parseISO(g.startDate) || today0(); }
+  function quickCycleStart(g, k){ var d = quickStart(g); d.setDate(d.getDate() + k*quickEvery(g)); return d; }
+  function cycleAmount(g){ return isQuick(g) ? (Number(g.dailyAmount)||0) * quickEvery(g) : Number(g.amount)||0; }
+  function cycleCount(g){ return g.members.length; }
+  function cycleKey(g, k){
+    return isQuick(g) ? iso(quickCycleStart(g, k)) : monthKey(g.startMonth, k);
+  }
+  function cyclePayoutDate(g, k){
+    if(!isQuick(g)) return payoutDate(g, k);
+    var d = quickCycleStart(g, k);
+    d.setDate(d.getDate() + quickEvery(g) - 1);
+    return d;
+  }
+  function cycleRangeLabel(g, k){
+    var a = quickCycleStart(g, k), b = new Date(a);
+    b.setDate(b.getDate() + quickEvery(g) - 1);
+    if(a.getMonth() === b.getMonth()) return a.getDate() + " – " + b.getDate() + " " + AR_M[a.getMonth()];
+    return shortDate(a) + " – " + shortDate(b);
+  }
+  function cycleTitle(g, k){
+    return isQuick(g) ? cycleRangeLabel(g, k) : monthLabel(g.startMonth, k);
+  }
+  function currentCycleIndex(g){
+    if(!isQuick(g)) return clamp(diffMonths(g.startMonth, thisMonth()), 0, 60);
+    return Math.max(0, Math.floor(daysBetween(quickStart(g), today0()) / quickEvery(g)));
+  }
   function daysBetween(a, b){ return Math.round((b.getTime() - a.getTime()) / 86400000); }
   function dayWord(n){ if(n === 1) return "يوم"; if(n === 2) return "يومين"; if(n >= 3 && n <= 10) return "أيام"; return "يوم"; }
   function shortDate(d){
@@ -311,7 +351,7 @@
   function payoutInfo(g, c){
     if(!c.n) return null;
     var today = today0();
-    var cur = clamp(diffMonths(g.startMonth, thisMonth()), 0, c.n - 1);
+    var cur = clamp(currentCycleIndex(g), 0, c.n - 1);
     var idx = cur, guard = 0;
     var unpaidOf = function(k){
       var s = c.paidIn(k);
@@ -319,14 +359,14 @@
     };
     var u = unpaidOf(idx);
     while(u.length === 0 && idx < c.n - 1 && guard < 60){ idx++; u = unpaidOf(idx); guard++; }
-    var date = payoutDate(g, idx);
+    var date = cyclePayoutDate(g, idx);
     return { idx: idx, date: date, daysLeft: daysBetween(today, date), unpaid: u, done: u.length === 0 };
   }
 
   /* ================= state ================= */
   var state = load();
   var canInstall = false, installEvt = null;
-  var ui = { tab:"cycles", cycle:0, cycleGroup:null };
+  var ui = { tab:"cycles", cycle:0, cycleGroup:null, newMode:"monthly" };
 
   function blank(){ return { version:1, groups:[], activeId:null }; }
 
@@ -343,21 +383,30 @@
       var paid = {};
       if(g.paid && typeof g.paid === "object"){
         Object.keys(g.paid).forEach(function(k){
-          if(!/^\d{4}-\d{2}$/.test(k)) return;
+          if(!/^(\d{4}-\d{2}|\d{4}-\d{2}-\d{2})$/.test(k)) return;
           var arr = g.paid[k];
           if(Array.isArray(arr)) paid[k] = arr.filter(function(x){ return typeof x === "string"; });
         });
       }
-      out.groups.push({
+      var quick = g.mode === "quick";
+      var base = {
         id: (typeof g.id === "string" && g.id) ? g.id : uid("g"),
         name: (typeof g.name === "string" && g.name.trim()) ? g.name.trim() : ("جمعية " + (gi+1)),
-        amount: (Number(g.amount) > 0) ? Number(g.amount) : 1000,
+        mode: quick ? "quick" : "monthly",
         currency: CUR[g.currency] ? g.currency : "EGP",
-        startMonth: /^\d{4}-\d{2}$/.test(g.startMonth||"") ? g.startMonth : thisMonth(),
-        payoutDay: (Number(g.payoutDay) >= 1 && Number(g.payoutDay) <= 28) ? Math.round(Number(g.payoutDay)) : 1,
         members: members,
         paid: paid
-      });
+      };
+      if(quick){
+        base.dailyAmount = (Number(g.dailyAmount) > 0) ? Number(g.dailyAmount) : 200;
+        base.intervalDays = (Number(g.intervalDays) >= 1 && Number(g.intervalDays) <= 60) ? Math.round(Number(g.intervalDays)) : 5;
+        base.startDate = /^\d{4}-\d{2}-\d{2}$/.test(g.startDate||"") ? g.startDate : iso(today0());
+      } else {
+        base.amount = (Number(g.amount) > 0) ? Number(g.amount) : 1000;
+        base.startMonth = /^\d{4}-\d{2}$/.test(g.startMonth||"") ? g.startMonth : thisMonth();
+        base.payoutDay = (Number(g.payoutDay) >= 1 && Number(g.payoutDay) <= 28) ? Math.round(Number(g.payoutDay)) : 1;
+      }
+      out.groups.push(base);
     });
     out.activeId = out.groups.some(function(g){ return g.id === raw.activeId; })
       ? raw.activeId
@@ -388,26 +437,28 @@
   /* ================= calc ================= */
   function calc(g){
     var n = g.members.length;
-    var total = g.amount * n;
+    var per = cycleAmount(g);
+    var total = per * n;
     var collected = 0;
     var perMember = {};
     g.members.forEach(function(m){ perMember[m.id] = 0; });
     for(var k=0;k<n;k++){
-      var key = monthKey(g.startMonth, k);
+      var key = cycleKey(g, k);
       var arr = Array.isArray(g.paid[key]) ? g.paid[key] : [];
       var seen = {};
       arr.forEach(function(id){
         if(perMember[id] === undefined || seen[id]) return;
         seen[id] = 1;
         perMember[id] += 1;
-        collected += g.amount;
+        collected += per;
       });
     }
     return {
       n: n, total: total, collected: collected, remaining: total - collected,
-      perMember: perMember,
+      per: per, perMember: perMember,
       paidIn: function(k){
-        var arr = Array.isArray(g.paid[monthKey(g.startMonth,k)]) ? g.paid[monthKey(g.startMonth,k)] : [];
+        var key = cycleKey(g, k);
+        var arr = Array.isArray(g.paid[key]) ? g.paid[key] : [];
         var set = {}; arr.forEach(function(id){ set[id]=1; });
         return set;
       }
@@ -453,7 +504,8 @@
     if(!state.groups.length) return "";
     var h = '<div class="chips">';
     state.groups.forEach(function(g){
-      h += '<button class="chip ' + (g.id===state.activeId?"is-on":"") + '" data-act="select-group" data-id="' + g.id + '">' + esc(g.name) + '</button>';
+      h += '<button class="chip ' + (g.id===state.activeId?"is-on":"") + '" data-act="select-group" data-id="' + g.id + '">' + esc(g.name) +
+        (isQuick(g) ? '<span class="chip-tag">يومي</span>' : '') + '</button>';
     });
     h += '<button class="chip chip-add" data-act="new-group">+ جمعية</button></div>';
     return h;
@@ -474,13 +526,14 @@
     '<section class="card hero">' +
       '<div class="art">' + I.coins + '</div>' +
       '<h2>ابدأ أول جمعية</h2>' +
-      '<p>حدّد المبلغ وعدد الأفراد وترتيب الاستلام، والتطبيق يحسب لك الجدول الشهري والمدفوع والمتبقي.</p>' +
+      '<p>شهرية أو يومية سريعة: حدّد المبلغ وعدد الأفراد وترتيب الاستلام، والتطبيق يحسب الدور والمدفوع والمتبقي.</p>' +
       '<button class="btn primary" data-act="new-group">' + I.plus + ' إنشاء جمعية</button>' +
       '<button class="btn ghost" data-act="import" style="margin-top:10px">' + I.ul + ' استيراد نسخة احتياطية</button>' +
       '<input type="file" id="import-file" accept="application/json,.json" class="hidden">' +
       '<ul class="list feats" style="margin-top:18px">' +
         '<li>' + I.check + '<span>جمعيات متعددة، وتنقّل بينها من فوق</span></li>' +
         '<li>' + I.check + '<span>ترتيب واضح لمين بياخد الشهر ده</span></li>' +
+        '<li>' + I.check + '<span>جمعية يومية سريعة: قبض كل كام يوم تحددّه</span></li>' +
         '<li>' + I.check + '<span>كل البيانات على جهازك بس، مع نسخة احتياطية</span></li>' +
       '</ul>' +
     '</section>';
@@ -502,34 +555,36 @@
 
     var h = dueHTML(g, c);
     h += '<section class="card summary">' +
-      '<div class="stat"><span>إجمالي الجمعية</span><strong>' + money(g, c.total) + '</strong></div>' +
+      '<div class="stat"><span>' + (isQuick(g) ? "إجمالي الدورة" : "إجمالي الجمعية") + '</span><strong>' + money(g, c.total) + '</strong></div>' +
       '<div class="stat"><span>اتحصّل</span><strong class="ok">' + money(g, c.collected) + '</strong></div>' +
       '<div class="stat"><span>الباقي</span><strong class="' + (c.remaining>0?"warn":"ok") + '">' + money(g, c.remaining) + '</strong></div>' +
     '</section>';
 
     h += '<div class="cycle-nav">' +
-      '<button class="nav-btn" data-act="prev-cycle" ' + (k<=0?"disabled":"") + ' aria-label="الشهر السابق">' + I.right + '</button>' +
-      '<div class="cycle-mid"><span class="pill">الدورة ' + (k+1) + ' من ' + c.n + '</span><strong>' + monthLabel(g.startMonth, k) + '</strong></div>' +
-      '<button class="nav-btn" data-act="next-cycle" ' + (k>=c.n-1?"disabled":"") + ' aria-label="الشهر التالي">' + I.left + '</button>' +
+      '<button class="nav-btn" data-act="prev-cycle" ' + (k<=0?"disabled":"") + ' aria-label="الدورة السابقة">' + I.right + '</button>' +
+      '<div class="cycle-mid"><span class="pill">الدورة ' + (k+1) + ' من ' + c.n + '</span><strong>' + cycleTitle(g, k) + '</strong></div>' +
+      '<button class="nav-btn" data-act="next-cycle" ' + (k>=c.n-1?"disabled":"") + ' aria-label="الدورة التالية">' + I.left + '</button>' +
     '</div>';
 
     h += '<section class="card payout">' +
-      '<div class="row"><div><span class="k">بياخد الجمعية الشهر ده</span><span class="who">' + esc(receiver.name) + '</span></div>' +
+      '<div class="row"><div><span class="k">' + (isQuick(g) ? "بياخد الجمعية في الدورة دي" : "بياخد الجمعية الشهر ده") + '</span><span class="who">' + esc(receiver.name) + '</span></div>' +
       '<div class="amt">' + money(g, c.total) + '</div></div>' +
       '<div class="bar"><i style="width:' + pct + '%"></i></div>' +
       '<div class="meta"><span>' + paidCount + ' من ' + c.n + ' دفعوا</span><span>' + pct + '%</span></div>' +
     '</section>';
 
-    h += '<section class="card"><div class="card-h"><h2>دفعات ' + monthLabel(g.startMonth, k) + '</h2>' +
+    h += '<section class="card"><div class="card-h"><h2>' + (isQuick(g) ? "دفعات " : "دفعات ") + cycleTitle(g, k) + '</h2>' +
       '<button class="link" data-act="pay-all">الكل دفع</button></div><ul class="list">';
 
     g.members.forEach(function(m, i){
       var paid = !!set[m.id];
+      var sub = paid ? "دفع " + money(g, c.per) : "لسه ما دفعش";
+      if(i===k) sub += " • بياخد " + (isQuick(g) ? "الدورة دي" : "الشهر ده");
+      if(isQuick(g)) sub += " • " + num(g.dailyAmount) + " " + (CUR[g.currency]||CUR.EGP).s + " يومي";
       h += '<li class="row-item ' + (paid ? "paid" : "unpaid") + '">' +
         '<span class="badge ' + (i===k?"is-recv":"") + '">' + (i+1) + '</span>' +
         '<div class="row-main"><span class="nm">' + esc(m.name) + '</span>' +
-          '<span class="sub ' + (paid?"ok":"warn") + '">' + (paid ? "دفع " + money(g, g.amount) : "لسه ما دفعش") +
-          (i===k ? " • بياخد الشهر ده" : "") + '</span></div>' +
+          '<span class="sub ' + (paid?"ok":"warn") + '">' + sub + '</span></div>' +
         '<button class="switch ' + (paid?"on":"") + '" data-act="toggle-paid" data-id="' + m.id + '" role="switch" aria-checked="' + paid + '" aria-label="دفع ' + esc(m.name) + '"><i></i></button>' +
       '</li>';
     });
@@ -555,7 +610,7 @@
         head = "موعد القبض النهارده";
       } else if(d <= 3){
         tone = "warn";
-        head = "القبض بعد " + d + " " + dayWord(d) + " — " + shortDate(p.date);
+        head = "القبض بعد " + (d <= 2 ? dayWord(d) : d + " " + dayWord(d)) + " — " + shortDate(p.date);
       } else {
         tone = "info";
         head = "القبض الجاي " + shortDate(p.date) + " — باقي " + d + " " + dayWord(d);
@@ -582,13 +637,14 @@
 
     h += '<ul class="list">';
     g.members.forEach(function(m, i){
-      var paidMonths = c.perMember[m.id] || 0;
-      var left = g.amount * (c.n - paidMonths);
-      var paidNow = !!c.paidIn(clamp(diffMonths(g.startMonth, thisMonth()), 0, Math.max(0,c.n-1)))[m.id];
+      var paidCycles = c.perMember[m.id] || 0;
+      var left = c.per * (c.n - paidCycles);
+      var paidNow = !!c.paidIn(clamp(currentCycleIndex(g), 0, Math.max(0,c.n-1)))[m.id];
+      var when = isQuick(g) ? ("قبض " + shortDate(cyclePayoutDate(g, i))) : monthLabel(g.startMonth, i);
       h += '<li class="row-item ' + (paidNow ? "paid" : "unpaid") + '">' +
         '<span class="badge ' + (i===clamp(ui.cycle,0,c.n-1)?"is-recv":"") + '">' + (i+1) + '</span>' +
         '<div class="row-main"><span class="nm">' + esc(m.name) + '</span>' +
-          '<span class="sub">دور ' + (i+1) + ' • ' + monthLabel(g.startMonth, i) + '</span>' +
+          '<span class="sub">دور ' + (i+1) + ' • ' + when + '</span>' +
           '<span class="sub ' + (left>0?"warn":"ok") + '">' + (left>0 ? "عليه " + money(g, left) : "دفع كل حاجة ✓") + '</span>' +
         '</div>' +
         '<button class="mini" data-act="move-up" data-id="' + m.id + '" ' + (i===0?"disabled":"") + ' aria-label="طلّع">' + I.up + '</button>' +
@@ -598,7 +654,8 @@
       '</li>';
     });
     h += '</ul>';
-    h += '<p class="note">الترتيب من فوق لتحت هو ترتيب الاستلام. أول فرد بياخد في ' + monthLabel(g.startMonth,0) + '.</p>';
+    h += '<p class="note">الترتيب من فوق لتحت هو ترتيب الاستلام. أول فرد بياخد ' +
+      (isQuick(g) ? 'في ' + shortDate(cyclePayoutDate(g,0)) : 'في ' + monthLabel(g.startMonth,0)) + '.</p>';
     h += '</section>';
     h += '<button class="btn primary" data-act="add-member">' + I.plus + ' ضيف فرد</button>';
     return h;
@@ -614,14 +671,18 @@
       '<div class="card-h"><h2>إعدادات الجمعية</h2></div>' +
       '<div class="field"><label for="s-name">اسم الجمعية</label><input id="s-name" value="' + esc(g.name) + '" maxlength="40" placeholder="مثال: جمعية الشغل"></div>' +
       '<div class="two">' +
-        '<div class="field"><label for="s-amount">المبلغ الشهري للفرد</label><input id="s-amount" type="number" inputmode="decimal" min="1" step="any" value="' + g.amount + '"></div>' +
+        '<div class="field"><label for="s-amount">' + (isQuick(g) ? "المبلغ اليومي للفرد" : "المبلغ الشهري للفرد") + '</label><input id="s-amount" type="number" inputmode="decimal" min="1" step="any" value="' + (isQuick(g) ? g.dailyAmount : g.amount) + '"></div>' +
         '<div class="field"><label for="s-currency">العملة</label><select id="s-currency">' + opts + '</select></div>' +
       '</div>' +
       '<div class="two">' +
         '<div class="field"><label for="s-count">عدد الأفراد</label><input id="s-count" type="number" inputmode="numeric" min="0" max="60" value="' + g.members.length + '"></div>' +
-        '<div class="field"><label for="s-day">يوم القبض في الشهر</label><input id="s-day" type="number" inputmode="numeric" min="1" max="28" value="' + (g.payoutDay||1) + '"></div>' +
+        (isQuick(g)
+          ? '<div class="field"><label for="s-every">القبض كل كام يوم</label><input id="s-every" type="number" inputmode="numeric" min="1" max="60" value="' + g.intervalDays + '"></div>'
+          : '<div class="field"><label for="s-day">يوم القبض في الشهر</label><input id="s-day" type="number" inputmode="numeric" min="1" max="28" value="' + (g.payoutDay||1) + '"></div>') +
       '</div>' +
-      '<div class="field"><label for="s-start">أول شهر</label><input id="s-start" type="month" value="' + g.startMonth + '"><p class="hint" id="s-start-hint">يبدأ من ' + monthLabelFromKey(g.startMonth) + '</p></div>' +
+      (isQuick(g)
+        ? '<div class="field"><label for="s-sdate">أول يوم في الجمعية</label><input id="s-sdate" type="date" value="' + g.startDate + '"><p class="hint" id="s-sdate-hint">أول قبض: ' + shortDate(cyclePayoutDate(g,0)) + '</p></div>'
+        : '<div class="field"><label for="s-start">أول شهر</label><input id="s-start" type="month" value="' + g.startMonth + '"><p class="hint" id="s-start-hint">يبدأ من ' + monthLabelFromKey(g.startMonth) + '</p></div>') +
       '<p class="hint" style="margin:-4px 0 14px">لو زوّدت العدد، هيتضاف أفراد فاضيين تسمّيهم من تبويب الأفراد. لو قلّلته، هيتشالوا من الآخر.</p>' +
       '<button class="btn primary" data-act="save-settings">حفظ التعديلات</button>' +
     '</section>';
@@ -629,7 +690,8 @@
     var c = calc(g);
     h += '<section class="card"><div class="card-h"><h2>الحساب</h2></div>' +
       '<ul class="list">' +
-        '<li class="row-item"><div class="row-main"><span class="nm">إجمالي الجمعية</span><span class="sub">' + num(g.amount) + ' × ' + c.n + ' فرد</span></div><strong>' + money(g, c.total) + '</strong></li>' +
+        '<li class="row-item"><div class="row-main"><span class="nm">' + (isQuick(g) ? "إجمالي الدورة" : "إجمالي الجمعية") + '</span><span class="sub">' +
+          (isQuick(g) ? num(g.dailyAmount) + ' × ' + quickEvery(g) + ' أيام × ' + c.n + ' فرد' : num(g.amount) + ' × ' + c.n + ' فرد') + '</span></div><strong>' + money(g, c.total) + '</strong></li>' +
         '<li class="row-item"><div class="row-main"><span class="nm">اتحصّل</span><span class="sub">الدفعات المسجلة</span></div><strong style="color:var(--ok)">' + money(g, c.collected) + '</strong></li>' +
         '<li class="row-item"><div class="row-main"><span class="nm">الباقي</span><span class="sub">لسه متحصّلش</span></div><strong style="color:var(--warn)">' + money(g, c.remaining) + '</strong></li>' +
       '</ul></section>';
@@ -639,7 +701,7 @@
       '<p class="note">التنبيه داخل التطبيق شغال دايمًا من غير إذن. إشعار المتصفح بيشتغل والتطبيق مفتوح أو مثبت على الشاشة — مفيش سيرفر يبعتلك وانت مقفّل التطبيق، وبعض المتصفحات بترفض الإشعارات من ملف محلي.</p>' +
     '</section>';
 
-    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.0</span></div>' +
+    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.1</span></div>' +
       (canInstall ? '<button class="action-row" data-act="install-app"><span class="ico">' + I.dl + '</span><span class="txt"><b>ثبّت التطبيق على الشاشة</b><span>يفتح زي أي تطبيق، ويشتغل من غير إنترنت</span></span></button>' : '') +
       '<p class="note">آيفون: سفاري ← زرار المشاركة ← «إضافة إلى الشاشة الرئيسية». أندرويد: قائمة المتصفح ← «تثبيت التطبيق». بعد التثبيت بيفتح لوحده من غير شريط المتصفح.</p>' +
     '</section>';
@@ -665,7 +727,7 @@
     if(g){
       if(ui.cycleGroup !== g.id){
         ui.cycleGroup = g.id;
-        ui.cycle = g.members.length ? clamp(diffMonths(g.startMonth, thisMonth()), 0, g.members.length-1) : 0;
+        ui.cycle = g.members.length ? clamp(currentCycleIndex(g), 0, g.members.length-1) : 0;
       }
       if(ui.tab === "members") body = membersHTML(g);
       else if(ui.tab === "settings") body = settingsHTML(g);
@@ -685,17 +747,30 @@
   }
 
   function newGroupSheet(){
+    ui.newMode = "monthly";
     openSheet(
       '<h2>جمعية جديدة</h2>' +
-      '<p class="lead">املأ الأساسيات، وتقدر تغيّرها بعدين من الإعدادات.</p>' +
-      '<div class="field"><label for="g-name">اسم الجمعية</label><input id="g-name" placeholder="مثال: جمعية الشغل" maxlength="40"></div>' +
-      '<div class="two">' +
-        '<div class="field"><label for="g-amount">المبلغ الشهري للفرد</label><input id="g-amount" type="number" inputmode="decimal" min="1" step="any" value="1000"></div>' +
-        '<div class="field"><label for="g-count">عدد الأفراد</label><input id="g-count" type="number" inputmode="numeric" min="1" max="60" value="5"></div>' +
+      '<p class="lead">اختار النوع، واملأ الأساسيات. تقدر تغيّرها بعدين من الإعدادات.</p>' +
+      '<div class="seg">' +
+        '<button class="seg-btn is-on" data-act="g-mode" data-id="monthly">شهرية</button>' +
+        '<button class="seg-btn" data-act="g-mode" data-id="quick">سريعة (يومي)</button>' +
       '</div>' +
-      '<div class="two">' +
-        '<div class="field"><label for="g-start">أول شهر</label><input id="g-start" type="month" value="' + thisMonth() + '"><p class="hint" id="g-start-hint">يبدأ من ' + monthLabelFromKey(thisMonth()) + '</p></div>' +
-        '<div class="field"><label for="g-day">يوم القبض</label><input id="g-day" type="number" inputmode="numeric" min="1" max="28" value="1"></div>' +
+      '<div class="field"><label for="g-name">اسم الجمعية</label><input id="g-name" placeholder="مثال: جمعية الشغل" maxlength="40"></div>' +
+      '<div class="field"><label for="g-count">عدد الأفراد</label><input id="g-count" type="number" inputmode="numeric" min="1" max="60" value="5"></div>' +
+      '<div id="g-monthly-fields">' +
+        '<div class="field"><label for="g-amount">المبلغ الشهري للفرد</label><input id="g-amount" type="number" inputmode="decimal" min="1" step="any" value="1000"></div>' +
+        '<div class="two">' +
+          '<div class="field"><label for="g-start">أول شهر</label><input id="g-start" type="month" value="' + thisMonth() + '"><p class="hint" id="g-start-hint">يبدأ من ' + monthLabelFromKey(thisMonth()) + '</p></div>' +
+          '<div class="field"><label for="g-day">يوم القبض</label><input id="g-day" type="number" inputmode="numeric" min="1" max="28" value="1"></div>' +
+        '</div>' +
+      '</div>' +
+      '<div id="g-quick-fields" class="hidden">' +
+        '<div class="field"><label for="g-daily">المبلغ اليومي للفرد</label><input id="g-daily" type="number" inputmode="decimal" min="1" step="any" value="200"></div>' +
+        '<div class="two">' +
+          '<div class="field"><label for="g-every">القبض كل كام يوم</label><input id="g-every" type="number" inputmode="numeric" min="1" max="60" value="5"></div>' +
+          '<div class="field"><label for="g-sdate">أول يوم</label><input id="g-sdate" type="date" value="' + iso(today0()) + '"></div>' +
+        '</div>' +
+        '<p class="note" style="margin:-6px 0 14px">كل يوم كل فرد بيدفع المبلغ، وكل عدد الأيام اللي تحدده بيقبض واحد الإجمالي. مثال: 200 ج يومي، 5 أفراد، قبض كل 5 أيام ← كل واحد بياخد 5,000 ج.</p>' +
       '</div>' +
       '<div class="sheet-actions"><button class="btn" data-act="close-modal">إلغاء</button>' +
       '<button class="btn primary" data-act="create-group">إنشاء</button></div>'
@@ -855,17 +930,39 @@
 
       case "new-group": newGroupSheet(); return;
 
+      case "g-mode": {
+        ui.newMode = (id === "quick") ? "quick" : "monthly";
+        Array.prototype.forEach.call(document.querySelectorAll('[data-act="g-mode"]'), function(b){
+          b.classList.toggle("is-on", b.getAttribute("data-id") === ui.newMode);
+        });
+        var mf = document.getElementById("g-monthly-fields"), qf = document.getElementById("g-quick-fields");
+        if(mf) mf.classList.toggle("hidden", ui.newMode !== "monthly");
+        if(qf) qf.classList.toggle("hidden", ui.newMode !== "quick");
+        return;
+      }
+
       case "create-group": {
         var name = ($("#g-name") && $("#g-name").value || "").trim();
-        var amount = Number($("#g-amount") && $("#g-amount").value);
         var count = Number($("#g-count") && $("#g-count").value);
-        var start = ($("#g-start") && $("#g-start").value) || thisMonth();
-        var day = Number($("#g-day") && $("#g-day").value);
         if(!name){ toast("اكتب اسم الجمعية"); return; }
-        if(!(amount > 0)){ toast("اكتب مبلغ صحيح"); return; }
         if(!(count >= 1 && count <= 60)){ toast("عدد الأفراد من 1 لـ 60"); return; }
-        if(!/^\d{4}-\d{2}$/.test(start)){ toast("اختار أول شهر"); return; }
-        var ng = { id: uid("g"), name: name, amount: amount, currency: "EGP", startMonth: start, payoutDay: (day >= 1 && day <= 28) ? Math.round(day) : 1, members: [], paid: {} };
+        var ng;
+        if(ui.newMode === "quick"){
+          var daily = Number($("#g-daily") && $("#g-daily").value);
+          var every = Number($("#g-every") && $("#g-every").value);
+          var sdate = ($("#g-sdate") && $("#g-sdate").value) || iso(today0());
+          if(!(daily > 0)){ toast("اكتب المبلغ اليومي"); return; }
+          if(!(every >= 1 && every <= 60)){ toast("عدد أيام القبض من 1 لـ 60"); return; }
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(sdate)){ toast("اختار أول يوم"); return; }
+          ng = { id: uid("g"), name: name, mode: "quick", currency: "EGP", dailyAmount: daily, intervalDays: Math.round(every), startDate: sdate, members: [], paid: {} };
+        } else {
+          var amount = Number($("#g-amount") && $("#g-amount").value);
+          var start = ($("#g-start") && $("#g-start").value) || thisMonth();
+          var day = Number($("#g-day") && $("#g-day").value);
+          if(!(amount > 0)){ toast("اكتب مبلغ صحيح"); return; }
+          if(!/^\d{4}-\d{2}$/.test(start)){ toast("اختار أول شهر"); return; }
+          ng = { id: uid("g"), name: name, mode: "monthly", amount: amount, currency: "EGP", startMonth: start, payoutDay: (day >= 1 && day <= 28) ? Math.round(day) : 1, members: [], paid: {} };
+        }
         for(var i=0;i<count;i++) ng.members.push({ id: uid("m"), name: "فرد " + (i+1) });
         state.groups.push(ng);
         state.activeId = ng.id;
@@ -892,7 +989,7 @@
 
       case "toggle-paid": {
         if(!g) return;
-        var key = monthKey(g.startMonth, ui.cycle);
+        var key = cycleKey(g, ui.cycle);
         var arr = Array.isArray(g.paid[key]) ? g.paid[key].slice() : [];
         var idx = arr.indexOf(id);
         if(idx >= 0) arr.splice(idx,1); else arr.push(id);
@@ -902,7 +999,7 @@
 
       case "pay-all": {
         if(!g) return;
-        var k2 = monthKey(g.startMonth, ui.cycle);
+        var k2 = cycleKey(g, ui.cycle);
         g.paid[k2] = g.members.map(function(m){ return m.id; });
         save(); render(); toast("اتسجل الكل مدفوع"); return;
       }
@@ -961,15 +1058,24 @@
         var nm2 = ($("#s-name") && $("#s-name").value || "").trim();
         var am = Number($("#s-amount") && $("#s-amount").value);
         var ct = Number($("#s-count") && $("#s-count").value);
-        var st = ($("#s-start") && $("#s-start").value) || g.startMonth;
         var cu = ($("#s-currency") && $("#s-currency").value) || g.currency;
-        var dy = Number($("#s-day") && $("#s-day").value);
         if(!nm2){ toast("اسم الجمعية مطلوب"); return; }
         if(!(am > 0)){ toast("المبلغ لازم يكون أكبر من صفر"); return; }
         if(!(ct >= 0 && ct <= 60)){ toast("عدد الأفراد من 0 لـ 60"); return; }
-        if(!/^\d{4}-\d{2}$/.test(st)){ toast("اختار أول شهر صح"); return; }
-        g.name = nm2; g.amount = am; g.startMonth = st; g.currency = CUR[cu] ? cu : "EGP";
-        if(dy >= 1 && dy <= 28) g.payoutDay = Math.round(dy);
+        if(isQuick(g)){
+          var ev = Number($("#s-every") && $("#s-every").value);
+          var sd = ($("#s-sdate") && $("#s-sdate").value) || g.startDate;
+          if(!(ev >= 1 && ev <= 60)){ toast("عدد أيام القبض من 1 لـ 60"); return; }
+          if(!/^\d{4}-\d{2}-\d{2}$/.test(sd)){ toast("اختار أول يوم صح"); return; }
+          g.dailyAmount = am; g.intervalDays = Math.round(ev); g.startDate = sd;
+        } else {
+          var st = ($("#s-start") && $("#s-start").value) || g.startMonth;
+          var dy = Number($("#s-day") && $("#s-day").value);
+          if(!/^\d{4}-\d{2}$/.test(st)){ toast("اختار أول شهر صح"); return; }
+          g.amount = am; g.startMonth = st;
+          if(dy >= 1 && dy <= 28) g.payoutDay = Math.round(dy);
+        }
+        g.name = nm2; g.currency = CUR[cu] ? cu : "EGP";
         setCount(g, ct);
         ui.cycle = clamp(ui.cycle, 0, Math.max(0, g.members.length-1));
         save(); render(); toast("الإعدادات اتحفظت");
@@ -1056,6 +1162,14 @@
     if(t.id === "g-start" || t.id === "s-start"){
       var h = document.getElementById(t.id + "-hint");
       if(h) h.textContent = "يبدأ من " + monthLabelFromKey(t.value);
+    }
+    if(t.id === "s-sdate"){
+      var hq = document.getElementById("s-sdate-hint");
+      var dd = parseISO(t.value);
+      if(hq && dd){
+        dd.setDate(dd.getDate() + quickEvery(group() || {intervalDays:5}) - 1);
+        hq.textContent = "أول قبض: " + shortDate(dd);
+      }
     }
   });
 

@@ -1,7 +1,7 @@
 /* دورك — service worker
    الكاش بيحفظ ملفات التطبيق بس (HTML/manifest/أيقونات).
    مفيش أي بيانات مستخدم بتتخزن هنا: الأسماء والمبالغ في localStorage على الجهاز. */
-const CACHE = "dorak-shell-v3";
+const CACHE = "dorak-shell-v4";
 const SHELL = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-180.png",
   "./icon-maskable-512.png", "./brand-lockup-light.png", "./brand-lockup-dark.png"];
 
