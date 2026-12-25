@@ -764,6 +764,9 @@
            lat.indexOf(n) !== -1 || lat.indexOf(first) !== -1;
   }
 
+  function orderLocked(){ var g = group(); return !!(g && g.drawnAt); }
+  function lockToast(){ toast("الترتيب اتقفل بعد القرعة — اعمل جمعية جديدة لو عايز ترتيب تاني"); }
+
   function doDraw(){
     var g = group(); if(!g) return;
     if(g.members.length < 2){ toast("محتاج فردين على الأقل عشان القرعة"); return; }
@@ -785,9 +788,11 @@
   function orderHTML(g, c, k){
     if(!g.members.length) return "";
     var h = '<section class="card"><div class="card-h"><h2>ترتيب القبض</h2>' +
-      '<button class="link" data-act="draw">' + (g.drawnAt ? "قرعة تانية" : "اعمل قرعة") + '</button></div>';
+      (g.drawnAt
+        ? '<span class="pillx ok">مقفول بعد القرعة</span>'
+        : '<button class="link" data-act="draw">اعمل قرعة</button>') + '</div>';
     if(g.drawnAt){
-      h += '<p class="hint" style="margin:-6px 0 10px">القرعة اتعملت ' + shortDate(parseISO(g.drawnAt)) + ' — تقدر تعدّل الترتيب يدوي من تبويب الأفراد.</p>';
+      h += '<p class="hint" style="margin:-6px 0 10px">القرعة اتعملت ' + shortDate(parseISO(g.drawnAt)) + ' والترتيب بقى نهائي. لو عايز ترتيب تاني، اعمل جمعية جديدة.</p>';
     } else {
       h += '<p class="hint" style="margin:-6px 0 10px">الترتيب الحالي هو ترتيب إدخال الأفراد. اضغط «اعمل قرعة» لو عايز توزّع الأدوار عشوائي.</p>';
     }
@@ -984,7 +989,7 @@
     var c = calc(g);
     var quick = isQuick(g);
     var h = '<section class="card"><div class="card-h"><h2>الأفراد (' + g.members.length + ')</h2>' +
-      (g.drawnAt ? '<span class="pillx">قرعة ' + shortDate(parseISO(g.drawnAt)) + '</span>' : '<button class="link" data-act="add-member">+ ضيف فرد</button>') + '</div>';
+      (g.drawnAt ? '<span class="pillx ok">مقفول بعد القرعة</span>' : '<button class="link" data-act="add-member">+ ضيف فرد</button>') + '</div>';
 
     if(!g.members.length){
       h += '<p class="note">مفيش أفراد لسه. ضيف أول فرد وحدّد ترتيبه.</p></section>';
@@ -1028,26 +1033,32 @@
           '<span class="sub">دور ' + (i+1) + ' • ' + when + '</span>' +
           '<span class="sub ' + cls + '">' + line + '</span>' +
         '</div>' +
-        '<button class="mini" data-act="move-up" data-id="' + m.id + '" ' + (i===0?"disabled":"") + ' aria-label="طلّع">' + I.up + '</button>' +
-        '<button class="mini" data-act="move-down" data-id="' + m.id + '" ' + (i===g.members.length-1?"disabled":"") + ' aria-label="نزّل">' + I.down + '</button>' +
+        '<button class="mini" data-act="move-up" data-id="' + m.id + '" ' + ((i===0 || g.drawnAt)?"disabled":"") + ' aria-label="طلّع">' + I.up + '</button>' +
+        '<button class="mini" data-act="move-down" data-id="' + m.id + '" ' + ((i===g.members.length-1 || g.drawnAt)?"disabled":"") + ' aria-label="نزّل">' + I.down + '</button>' +
         (ren
           ? '<button class="mini ok" data-act="save-rename" data-id="' + m.id + '" aria-label="حفظ">' + I.check + '</button>'
           : '<button class="mini" data-act="rename-member" data-id="' + m.id + '" aria-label="تعديل الاسم">' + I.pen + '</button>') +
         '<button class="mini danger" data-act="del-member" data-id="' + m.id + '" aria-label="حذف">' + I.trash + '</button>' +
       '</li>';
     });
-    h += '<li class="row-item add-row">' +
-      '<input class="inline-name" id="new-member-name" placeholder="اسم الفرد الجديد" maxlength="40" data-enter="add-member" aria-label="اسم الفرد الجديد">' +
-      '<button class="mini ok" data-act="add-inline-member" aria-label="ضيف فرد">' + I.plus + '</button>' +
-    '</li>';
+    if(g.drawnAt){
+      h += '<li class="row-item"><span class="note" style="padding:6px 0">الترتيب مقفول بعد القرعة — مفيش إضافة أو حذف أو ترتيب يدوي. اعمل جمعية جديدة لو عايز ترتيب تاني.</span></li>';
+    } else {
+      h += '<li class="row-item add-row">' +
+        '<input class="inline-name" id="new-member-name" placeholder="اسم الفرد الجديد" maxlength="40" data-enter="add-member" aria-label="اسم الفرد الجديد">' +
+        '<button class="mini ok" data-act="add-inline-member" aria-label="ضيف فرد">' + I.plus + '</button>' +
+      '</li>';
+    }
     h += '</ul>';
     h += '<p class="note">اضغط على اسم أي فرد تعدّله في مكانه. الترتيب من فوق لتحت هو ترتيب الاستلام. أول فرد بياخد ' +
       (isQuick(g) ? 'في ' + shortDate(cyclePayoutDate(g,0)) : 'في ' + monthLabel(g.startMonth,0)) + '.</p>';
     h += '</section>';
-    h += '<div class="btn-row">' +
-      '<button class="btn primary" data-act="add-member">' + I.plus + ' ضيف فرد</button>' +
-      '<button class="btn ghost" data-act="draw">' + I.coins + (g.drawnAt ? ' قرعة تانية' : ' قرعة') + '</button>' +
-    '</div>';
+    if(!g.drawnAt){
+      h += '<div class="btn-row">' +
+        '<button class="btn primary" data-act="add-member">' + I.plus + ' ضيف فرد</button>' +
+        '<button class="btn ghost" data-act="draw">' + I.coins + ' قرعة</button>' +
+      '</div>';
+    }
     return h;
   }
 
@@ -1093,7 +1104,7 @@
       '<p class="note">التنبيه داخل التطبيق شغال دايمًا من غير إذن. إشعار المتصفح بيشتغل والتطبيق مفتوح أو مثبت على الشاشة — مفيش سيرفر يبعتلك وانت مقفّل التطبيق، وبعض المتصفحات بترفض الإشعارات من ملف محلي.</p>' +
     '</section>';
 
-    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.4</span></div>' +
+    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.5</span></div>' +
       (canInstall ? '<button class="action-row" data-act="install-app"><span class="ico">' + I.dl + '</span><span class="txt"><b>ثبّت التطبيق على الشاشة</b><span>يفتح زي أي تطبيق، ويشتغل من غير إنترنت</span></span></button>' : '') +
       '<p class="note">آيفون: سفاري ← زرار المشاركة ← «إضافة إلى الشاشة الرئيسية». أندرويد: قائمة المتصفح ← «تثبيت التطبيق». بعد التثبيت بيفتح لوحده من غير شريط المتصفح.</p>' +
     '</section>';
@@ -1394,20 +1405,13 @@
 
       case "draw": {
         if(!g) return;
+        if(g.drawnAt){ lockToast(); return; }
         if(g.members.length < 2){ toast("محتاج فردين على الأقل عشان القرعة"); return; }
-        if(g.drawnAt){
-          confirmSheet({
-            title: "إعادة القرعة",
-            text: "الترتيب الحالي هيتلغى والأدوار هتتوزع من جديد. سجل الدفعات مش هيتأثر.",
-            ok: "اعمل قرعة", act: "do-draw", danger: false
-          });
-          return;
-        }
         doDraw();
         return;
       }
 
-      case "do-draw": { closeModal(); doDraw(); return; }
+      case "do-draw": { closeModal(); if(g && g.drawnAt){ lockToast(); return; } doDraw(); return; }
 
       case "pick-day": {
         ui.day = clamp(Number(id) || 0, 0, 60); render(); return;
@@ -1449,7 +1453,7 @@
         save(); render(); toast("اتسجل الكل مدفوع"); return;
       }
 
-      case "add-member": memberSheet(null); return;
+      case "add-member": if(g && g.drawnAt){ lockToast(); return; } memberSheet(null); return;
 
       case "edit-member": memberSheet(id); return;
 
@@ -1465,7 +1469,7 @@
 
       case "save-rename": { saveInlineName(id); return; }
 
-      case "add-inline-member": { addInlineMember(); return; }
+      case "add-inline-member": { if(g && g.drawnAt){ lockToast(); return; } addInlineMember(); return; }
 
       case "save-member": {
         if(!g) return;
@@ -1482,6 +1486,7 @@
 
       case "move-up": case "move-down": {
         if(!g) return;
+        if(g.drawnAt){ lockToast(); return; }
         var i2 = -1;
         g.members.forEach(function(m, ix){ if(m.id===id) i2 = ix; });
         var j = act === "move-up" ? i2-1 : i2+1;
@@ -1492,6 +1497,7 @@
 
       case "del-member": {
         if(!g) return;
+        if(g.drawnAt){ lockToast(); return; }
         var mm = g.members.filter(function(x){ return x.id===id; })[0];
         if(!mm) return;
         confirmSheet({
