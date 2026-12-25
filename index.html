@@ -218,6 +218,13 @@
   .pillx.ok{background:var(--ok-soft); color:var(--ok); border-color:transparent}
   .pillx.bad{background:var(--danger-soft); color:var(--danger); border-color:transparent}
 
+  /* ---------- offline pill ---------- */
+  .net-pill{
+    display:inline-block; margin-top:5px; font-size:10.5px; font-weight:700;
+    padding:3px 9px; border-radius:999px; background:var(--gold-soft); color:var(--gold-ink);
+    border:1px solid transparent; white-space:nowrap;
+  }
+
   /* ---------- inline editing ---------- */
   .inline-name{
     width:100%; padding:8px 10px; border-radius:10px; background:var(--card-2);
@@ -659,6 +666,7 @@
         '<img class="lockup lockup-light" src="brand-lockup-light.png" alt="دورك">' +
         '<img class="lockup lockup-dark" src="brand-lockup-dark.png" alt="دورك">' +
         '<p class="sub">جمعيتك... بتنظيم وثقة</p>' +
+        '<span class="net-pill hidden" id="net-pill">أوفلاين — شغال من الكاش</span>' +
       '</div>' +
       '<div class="head-spacer"></div>' +
       '<button class="icon-btn" style="position:relative" data-act="enable-notify" aria-label="تفعيل التنبيهات">' + I.bell +
@@ -996,7 +1004,7 @@
       '<p class="note">التنبيه داخل التطبيق شغال دايمًا من غير إذن. إشعار المتصفح بيشتغل والتطبيق مفتوح أو مثبت على الشاشة — مفيش سيرفر يبعتلك وانت مقفّل التطبيق، وبعض المتصفحات بترفض الإشعارات من ملف محلي.</p>' +
     '</section>';
 
-    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.2</span></div>' +
+    h += '<section class="card"><div class="card-h"><h2>التطبيق</h2><span class="pillx">v1.3</span></div>' +
       (canInstall ? '<button class="action-row" data-act="install-app"><span class="ico">' + I.dl + '</span><span class="txt"><b>ثبّت التطبيق على الشاشة</b><span>يفتح زي أي تطبيق، ويشتغل من غير إنترنت</span></span></button>' : '') +
       '<p class="note">آيفون: سفاري ← زرار المشاركة ← «إضافة إلى الشاشة الرئيسية». أندرويد: قائمة المتصفح ← «تثبيت التطبيق». بعد التثبيت بيفتح لوحده من غير شريط المتصفح.</p>' +
     '</section>';
@@ -1016,6 +1024,13 @@
     return h;
   }
 
+  function updateNet(){
+    var el = document.getElementById("net-pill");
+    if(!el) return;
+    var off = (typeof navigator !== "undefined") && navigator.onLine === false;
+    el.classList.toggle("hidden", !off);
+  }
+
   function render(){
     var g = group();
     var body = "";
@@ -1032,6 +1047,7 @@
       body = emptyHTML();
     }
     $("#app").innerHTML = headHTML(g) + chipsHTML() + '<main>' + body + footHTML() + '</main>' + (g ? navHTML() : "");
+    updateNet();
   }
 
   /* ================= modal ================= */
@@ -1544,6 +1560,8 @@
     window.addEventListener("load", function(){
       navigator.serviceWorker.register("./sw.js").catch(function(){});
     });
+    window.addEventListener("online", updateNet);
+    window.addEventListener("offline", updateNet);
   }
 
   render();
